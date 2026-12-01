@@ -1,5 +1,6 @@
 package com.ji.demo;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -23,6 +24,7 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.biometric.BiometricPrompt;
+import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.FragmentActivity;
 
@@ -32,10 +34,13 @@ import java.util.List;
 
 public class MainActivity extends FragmentActivity {
     private static final String TAG = "Demo-MainActivity";
+    private static final String CHANNEL_ID = "Demo-Notify";
     private static final int ID = 0;
+    private static final int REQUEST_POST_NOTIFICATIONS = 1;
 
     private NotificationManager mNotificationManager;
     private ViewGroup mContent;
+    private boolean mDemoBound;
 
     static {
         System.loadLibrary("demo");
@@ -74,14 +79,27 @@ public class MainActivity extends FragmentActivity {
     }
 
     private void testBindService() {
+        if (mDemoBound) {
+            Log.w(TAG, "testBindService already bound");
+            return;
+        }
         Intent intent = new Intent();
         intent.setAction("com.ji.demo.AIDL_SERVICE");
-        intent.setPackage("com.ji.demo");
-        bindService(intent, mDemoConnection, BIND_AUTO_CREATE);
+        intent.setPackage(getPackageName());
+        mDemoBound = bindService(intent, mDemoConnection, BIND_AUTO_CREATE);
+        if (!mDemoBound) {
+            Log.w(TAG, "testBindService bindService returned false");
+        }
     }
 
     private void testUnbindService() {
+        if (!mDemoBound) {
+            Log.w(TAG, "testUnbindService not bound");
+            return;
+        }
         unbindService(mDemoConnection);
+        mDemoBound = false;
+        mIDemoInterface = null;
     }
 
     private void testGetInstalledApplications() {
@@ -92,16 +110,26 @@ public class MainActivity extends FragmentActivity {
         }
     }
 
+    private void createNotificationChannel() {
+        NotificationChannel channel = new NotificationChannel(CHANNEL_ID,
+                getString(R.string.app_name), NotificationManager.IMPORTANCE_DEFAULT);
+        mNotificationManager.createNotificationChannel(channel);
+    }
+
     private void testSendNotify() {
-        Notification.Builder builder = new Notification.Builder(this, TAG);
+        // minSdk is 33, so a notification posted without this grant is dropped silently.
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            Log.w(TAG, "testSendNotify POST_NOTIFICATIONS not granted");
+            ActivityCompat.requestPermissions(this,
+                    new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                    REQUEST_POST_NOTIFICATIONS);
+            return;
+        }
+
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID);
         builder.setContentText(TAG);
         builder.setSmallIcon(android.R.mipmap.sym_def_app_icon);
-
-        NotificationChannel channel =
-                new NotificationChannel(getPackageName(),
-                        "NTChannel", NotificationManager.IMPORTANCE_DEFAULT);
-        mNotificationManager.createNotificationChannel(channel);
-        builder.setChannelId(channel.getId());
 
         PendingIntent intent = PendingIntent.getActivity(this,
                 0, new Intent(Intent.ACTION_DIAL), PendingIntent.FLAG_IMMUTABLE);
@@ -196,6 +224,7 @@ public class MainActivity extends FragmentActivity {
         setContentView(R.layout.activity_main);
         mContent = findViewById(R.id.main_content);
         mNotificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        createNotificationChannel();
         setupTestButtons();
         Log.d(TAG, "onCreate");
     }
@@ -215,6 +244,10 @@ public class MainActivity extends FragmentActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (mDemoBound) {
+            unbindService(mDemoConnection);
+            mDemoBound = false;
+        }
         Log.d(TAG, "onDestroy");
     }
 }
